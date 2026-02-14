@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cipher Text | Secure Vault</title>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-firestore.js"></script>
+
+    <style>
+        :root { 
+            --primary: #00d4ff; 
+            --accent: #00ff88;  
+            --danger: #ff4b2b; 
+            --glass: rgba(10, 20, 30, 0.9); 
+        }
+
+        body { 
+            font-family: 'Segoe UI', sans-serif; 
+            background: url('https://png.pngtree.com/thumb_back/fh260/background/20241112/pngtree-network-security-interface-image_16538083.jpg');
+            background-size: cover;
+            background-position: center;
+            background-attachment: fixed;
+            display: flex; justify-content: center; align-items: center;
+            min-height: 100vh; margin: 0; color: white;
+        }
+
+        .app { 
+            width: 100%; max-width: 450px; background: var(--glass); 
+            backdrop-filter: blur(15px); border-radius: 20px; 
+            box-shadow: 0 0 40px rgba(0, 212, 255, 0.2); 
+            overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .tabs { display: flex; background: rgba(0, 0, 0, 0.6); }
+        .tab { flex: 1; padding: 18px; text-align: center; cursor: pointer; font-weight: bold; color: #777; transition: 0.3s; }
+        .tab.active { color: var(--primary); border-bottom: 3px solid var(--primary); text-shadow: 0 0 8px var(--primary); }
+
+        .container { padding: 25px; }
+
+        h2 { text-align: center; letter-spacing: 2px; margin-top: 0; color: var(--primary); }
+
+        textarea, input { 
+            width: 100%; padding: 12px; margin: 8px 0; 
+            background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.2); 
+            border-radius: 8px; box-sizing: border-box; color: white;
+        }
+
+        button { 
+            width: 100%; padding: 14px; border: none; border-radius: 8px; 
+            cursor: pointer; font-weight: bold; margin-top: 10px; transition: 0.2s;
+        }
+        .btn-send { background: var(--primary); color: #000; }
+        .btn-dec { background: var(--accent); color: #000; }
+        .btn-del { background: var(--danger); color: white; }
+
+        .display-box { 
+            margin-top: 15px; padding: 15px; border-radius: 8px; font-size: 13px; 
+            word-break: break-all; background: rgba(0, 0, 0, 0.5); 
+            border: 1px solid var(--primary); color: var(--primary); font-family: monospace;
+        }
+
+        .cloud-list { 
+            margin: 10px 0; max-height: 120px; overflow-y: auto; 
+            background: rgba(0, 0, 0, 0.3); border-radius: 8px; padding: 8px; 
+        }
+        .msg-chip { 
+            font-size: 11px; padding: 10px; background: rgba(255,255,255,0.05); 
+            margin-bottom: 5px; border-radius: 5px; cursor: pointer; border: 1px solid transparent;
+        }
+        .msg-chip:hover { border-color: var(--primary); background: rgba(0, 212, 255, 0.1); }
+
+        #downloadArea { 
+            margin-top: 10px; text-align: center; padding: 10px; 
+            border: 1px solid var(--accent); border-radius: 8px; display: none;
+        }
+    </style>
+</head>
+<body>
+
+<div class="app">
+    <div class="tabs">
+        <div id="t1" class="tab active" onclick="switchTab('send')">SENDER</div>
+        <div id="t2" class="tab" onclick="switchTab('receive')">RECEIVER</div>
+    </div>
+
+    <div class="container">
+        <h2>CIPHER TEXT</h2>
+
+        <div id="sendView">
+            <h4>1. Message or File</h4>
+            <textarea id="msgInput" rows="2" placeholder="Enter text..."></textarea>
+            <input type="file" id="fileInput">
+            
+            <h4>2. Security</h4>
+            <input type="password" id="sendPass" placeholder="Set Password">
+            <button class="btn-send" onclick="handleEncryption()">ENCRYPT & UPLOAD</button>
+            
+            <div id="senderStatus" style="display:none">
+                <h4>📦 Encrypted String:</h4>
+                <div id="senderCipherDisplay" class="display-box"></div>
+            </div>
+        </div>
+
+        <div id="receiveView" style="display:none;">
+            <h4>📥 Pick from Cloud</h4>
+            <div id="cloudBox" class="cloud-list">Fetching...</div>
+            
+            <h4>⌨️ Or Paste Manual Cipher</h4>
+            <textarea id="manualPaste" rows="2" placeholder="Paste U2FsdGVk... code"></textarea>
+            
+            <input type="password" id="recvPass" placeholder="Enter Password">
+            <button class="btn-dec" onclick="handleDecryption()">UNLOCK DATA</button>
+            
+            <div id="downloadArea">
+                <a id="fileLink" download="unlocked_file" style="color:var(--accent); text-decoration: none;">📥 DOWNLOAD FILE</a>
+            </div>
+
+            <button class="btn-del" id="delBtn" style="display:none;" onclick="deleteMsg()">🔥 BURN CLOUD DATA</button>
+            <div id="statusDisplay" class="display-box">READY...</div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // --- 1. FIREBASE SETUP (IMPORTANT: FILL THESE) ---
+    const firebaseConfig = {
+        apiKey: "YOUR_API_KEY",
+        projectId: "YOUR_PROJECT_ID",
+        appId: "YOUR_APP_ID"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.firestore();
+    let selectedId = null;
+
+    // --- 2. NAVIGATION ---
+    function switchTab(view) {
+        document.getElementById('sendView').style.display = view === 'send' ? 'block' : 'none';
+        document.getElementById('receiveView').style.display = view === 'receive' ? 'block' : 'none';
+        document.getElementById('t1').className = view === 'send' ? 'tab active' : 'tab';
+        document.getElementById('t2').className = view === 'receive' ? 'tab active' : 'tab';
+        if(view === 'receive') loadCloud();
+    }
+
+    // --- 3. ENCRYPTION ENGINE (Supports Text & Files) ---
+    async function handleEncryption() {
+        const text = document.getElementById('msgInput').value;
+        const pass = document.getElementById('sendPass').value;
+        const file = document.getElementById('fileInput').files[0];
+        
+        if (!pass) return alert("Password required!");
+
+        if (file) {
+            const reader = new FileReader();
+            reader.onload = async (e) => uploadData(e.target.result, pass, file.name);
+            reader.readAsDataURL(file);
+        } else if (text) {
+            uploadData(text, pass, "Text Message");
+        } else {
+            alert("Enter text or choose a file!");
+        }
+    }
+
+    async function uploadData(raw, pass, name) {
+        const encrypted = CryptoJS.AES.encrypt(raw, pass).toString();
+        document.getElementById('senderStatus').style.display = 'block';
+        document.getElementById('senderCipherDisplay').innerText = encrypted.substring(0, 200) + "...";
+
+        try {
+            await db.collection("vault").add({
+                data: encrypted,
+                name: name,
+                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+            alert("Cloud Vault Updated!");
+        } catch(e) { alert("Firebase Error!"); }
+    }
+
+    // --- 4. DECRYPTION ENGINE ---
+    function loadCloud() {
+        db.collection("vault").orderBy("createdAt", "desc").limit(5).onSnapshot(snap => {
+            const box = document.getElementById('cloudBox');
+            box.innerHTML = "";
+            snap.forEach(doc => {
+                const item = document.createElement('div');
+                item.className = "msg-chip";
+                item.innerText = "📁 " + doc.data().name + " (" + doc.id.substring(0,5) + ")";
+                item.onclick = () => {
+                    selectedId = doc.id;
+                    document.getElementById('manualPaste').value = doc.data().data;
+                    document.getElementById('delBtn').style.display = 'block';
+                };
+                box.appendChild(item);
+            });
+        });
+    }
+
+    function handleDecryption() {
+        const cipher = document.getElementById('manualPaste').value;
+        const pass = document.getElementById('recvPass').value;
+        const display = document.getElementById('statusDisplay');
+        const dlArea = document.getElementById('downloadArea');
+
+        try {
+            const bytes = CryptoJS.AES.decrypt(cipher, pass);
+            const original = bytes.toString(CryptoJS.enc.Utf8);
+            if (!original) throw new Error();
+
+            if (original.startsWith("data:")) {
+                document.getElementById('fileLink').href = original;
+                dlArea.style.display = "block";
+                display.innerText = "🔓 File Decrypted. Click download above.";
+            } else {
+                display.innerText = "🔓 MESSAGE: " + original;
+                dlArea.style.display = "none";
+            }
+
+            // 5-Sec Re-lock
+            setTimeout(() => { 
+                display.innerText = "🔒 RE-LOCKED"; 
+                dlArea.style.display = "none";
+            }, 5000);
+
+        } catch (e) { alert("Wrong Password!"); }
+    }
+
+    async function deleteMsg() {
+        if (selectedId && confirm("Burn this record?")) {
+            await db.collection("vault").doc(selectedId).delete();
+            document.getElementById('manualPaste').value = "";
+            alert("Deleted!");
+        }
+    }
+</script>
+</body>
+</html>
